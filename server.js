@@ -59,6 +59,13 @@ const featureSchemaReady = pool ? pool.query(`
     reason varchar(40) NOT NULL, details varchar(1000) NOT NULL DEFAULT '',
     status varchar(20) NOT NULL DEFAULT 'open', created_at timestamptz NOT NULL DEFAULT now()
   );
+  CREATE TABLE IF NOT EXISTS mh_message_reactions (
+    message_id uuid NOT NULL REFERENCES mh_messages(id) ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES mh_users(id) ON DELETE CASCADE,
+    emoji varchar(8) NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(message_id,user_id,emoji)
+  );
 `).catch(e => { console.error("MOVIEHUB feature schema:", e.message); throw e; }) : Promise.resolve();
 
 app.get("/health", (req, res) => res.json({ ok: true, app: "MOVIEHUB Chat", status: "running" }));
@@ -310,9 +317,16 @@ app.get("/api/chat/conversations/:id/typing", requireDatabase, authenticate, asy
 app.get("/api/chat/conversations/:id/messages", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const member = await pool.query("SELECT 1 FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
   if (!member.rowCount) return fail(res, 404, "Conversation not found.");
+  await featureSchemaReady;
   const result = await pool.query(
-    `SELECT m.id,m.body,m.created_at,m.edited_at,m.sender_id,u.username,u.display_name, (SELECT count(*)::int FROM mh_conversation_members reader WHERE reader.conversation_id=m.conversation_id AND reader.user_id<>m.sender_id AND reader.last_read_at>=m.created_at) AS read_by_count FROM mh_messages m JOIN mh_users u ON u.id=m.sender_id WHERE m.conversation_id=$1 AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 100`,
-    [req.params.id]
+    `SELECT m.id,m.body,m.created_at,m.edited_at,m.sender_id,u.username,u.display_name,
+      (SELECT count(*)::int FROM mh_conversation_members reader WHERE reader.conversation_id=m.conversation_id AND reader.user_id<>m.sender_id AND reader.last_read_at>=m.created_at) AS read_by_count,
+      (SELECT COALESCE(json_agg(json_build_object('emoji',r.emoji,'count',r.reaction_count,'reactedByMe',r.reacted_by_me)),'[]'::json)
+       FROM (SELECT emoji,count(*)::int AS reaction_count,bool_or(user_id=$2) AS reacted_by_me
+             FROM mh_message_reactions WHERE message_id=m.id GROUP BY emoji) r) AS reactions
+     FROM mh_messages m JOIN mh_users u ON u.id=m.sender_id
+     WHERE m.conversation_id=$1 AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 100`,
+    [req.params.id, req.user.sub]
   );
   await pool.query("UPDATE mh_conversation_members SET last_read_at=now() WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
   res.json({ messages: result.rows.reverse() });
@@ -344,6 +358,22 @@ app.delete("/api/chat/messages/:messageId", requireDatabase, authenticate, async
  if(!result.rowCount)return fail(res,404,"Message not found or already deleted.");
  res.json({ok:true});
 }));
+app.post("/api/chat/messages/:messageId/reactions", requireDatabase, authenticate, asyncRoute(async (req,res) => {
+ await featureSchemaReady;
+ const emoji=clean(req.body.emoji);
+ if(!["👍","❤️","😂","😮","😢","🔥"].includes(emoji))return fail(res,400,"Choose a supported reaction.");
+ const message=await pool.query(
+  "SELECT m.id FROM mh_messages m JOIN mh_conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$2 WHERE m.id=$1 AND m.deleted_at IS NULL",
+  [req.params.messageId,req.user.sub]
+ );
+ if(!message.rowCount)return fail(res,404,"Message not found.");
+ const removed=await pool.query("DELETE FROM mh_message_reactions WHERE message_id=$1 AND user_id=$2 AND emoji=$3 RETURNING message_id",[req.params.messageId,req.user.sub,emoji]);
+ if(!removed.rowCount){
+  await pool.query("INSERT INTO mh_message_reactions(message_id,user_id,emoji) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[req.params.messageId,req.user.sub,emoji]);
+ }
+ res.json({ok:true,active:!removed.rowCount});
+}));
+
 app.post("/api/chat/conversations/:id/read", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const member = await pool.query("UPDATE mh_conversation_members SET last_read_at=now() WHERE conversation_id=$1 AND user_id=$2 RETURNING conversation_id", [req.params.id, req.user.sub]);
   if (!member.rowCount) return fail(res, 404, "Conversation not found.");
