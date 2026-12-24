@@ -258,11 +258,33 @@ app.delete("/api/chat/conversations/:id/members/:userId", requireDatabase, authe
   } finally { client.release(); }
 }));
 
+
+const typingUsers = new Map();
+app.post("/api/chat/conversations/:id/typing", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  const member = await pool.query("SELECT 1 FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
+  if (!member.rowCount) return fail(res, 404, "Conversation not found.");
+  const key = req.params.id + ":" + req.user.sub;
+  if (req.body.typing === true) typingUsers.set(key, { conversationId: req.params.id, userId: req.user.sub, username: req.user.username, expiresAt: Date.now() + 6000 });
+  else typingUsers.delete(key);
+  res.json({ ok: true });
+}));
+app.get("/api/chat/conversations/:id/typing", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  const member = await pool.query("SELECT 1 FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
+  if (!member.rowCount) return fail(res, 404, "Conversation not found.");
+  const now = Date.now();
+  const users = [];
+  for (const [key, item] of typingUsers) {
+    if (item.expiresAt <= now) { typingUsers.delete(key); continue; }
+    if (item.conversationId === req.params.id && item.userId !== req.user.sub) users.push(item.username);
+  }
+  res.json({ users });
+}));
+
 app.get("/api/chat/conversations/:id/messages", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const member = await pool.query("SELECT 1 FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
   if (!member.rowCount) return fail(res, 404, "Conversation not found.");
   const result = await pool.query(
-    "SELECT m.id,m.body,m.created_at,m.edited_at,m.sender_id,u.username,u.display_name FROM mh_messages m JOIN mh_users u ON u.id=m.sender_id WHERE m.conversation_id=$1 AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 100",
+    `SELECT m.id,m.body,m.created_at,m.edited_at,m.sender_id,u.username,u.display_name, (SELECT count(*)::int FROM mh_conversation_members reader WHERE reader.conversation_id=m.conversation_id AND reader.user_id<>m.sender_id AND reader.last_read_at>=m.created_at) AS read_by_count FROM mh_messages m JOIN mh_users u ON u.id=m.sender_id WHERE m.conversation_id=$1 AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT 100`,
     [req.params.id]
   );
   await pool.query("UPDATE mh_conversation_members SET last_read_at=now() WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
