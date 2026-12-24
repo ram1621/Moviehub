@@ -320,6 +320,19 @@ app.post("/api/chat/conversations/:id/messages", requireDatabase, authenticate, 
   res.status(201).json({ message: result.rows[0] });
 }));
 
+
+app.patch("/api/chat/messages/:messageId", requireDatabase, authenticate, asyncRoute(async (req,res) => {
+ const body=clean(req.body.body);
+ if(!body||body.length>4000)return fail(res,400,"Message must be 1–4,000 characters.");
+ const result=await pool.query("UPDATE mh_messages m SET body=$1,edited_at=now() WHERE m.id=$2 AND m.sender_id=$3 AND m.deleted_at IS NULL AND m.created_at>now()-interval '15 minutes' AND EXISTS(SELECT 1 FROM mh_conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$3) RETURNING m.id,m.body,m.edited_at",[body,req.params.messageId,req.user.sub]);
+ if(!result.rowCount)return fail(res,404,"Message not found, or the 15-minute edit period has passed.");
+ res.json({message:result.rows[0]});
+}));
+app.delete("/api/chat/messages/:messageId", requireDatabase, authenticate, asyncRoute(async (req,res) => {
+ const result=await pool.query("UPDATE mh_messages m SET deleted_at=now(),body='This message was deleted.' WHERE m.id=$1 AND m.sender_id=$2 AND m.deleted_at IS NULL AND EXISTS(SELECT 1 FROM mh_conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$2) RETURNING m.id",[req.params.messageId,req.user.sub]);
+ if(!result.rowCount)return fail(res,404,"Message not found or already deleted.");
+ res.json({ok:true});
+}));
 app.post("/api/chat/conversations/:id/read", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const member = await pool.query("UPDATE mh_conversation_members SET last_read_at=now() WHERE conversation_id=$1 AND user_id=$2 RETURNING conversation_id", [req.params.id, req.user.sub]);
   if (!member.rowCount) return fail(res, 404, "Conversation not found.");
