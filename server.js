@@ -132,6 +132,7 @@ app.post("/api/chat/ping", requireDatabase, authenticate, asyncRoute(async (req,
 }));
 
 app.get("/api/chat/users", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  await featureSchemaReady;
   const q = clean(req.query.q).replace(/^@/, "").slice(0, 40);
   if (q.length < 2) return res.json({ users: [] });
   const result = await pool.query(
@@ -164,6 +165,7 @@ app.get("/api/chat/conversations", requireDatabase, authenticate, asyncRoute(asy
 }));
 
 app.post("/api/chat/conversations", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  await featureSchemaReady;
   const kind = req.body.kind === "group" ? "group" : "direct";
   const names = Array.isArray(req.body.usernames) ? [...new Set(req.body.usernames.map(x => clean(x).toLowerCase()).filter(x => x && x !== req.user.username))].slice(0, 20) : [];
   const title = clean(req.body.title);
