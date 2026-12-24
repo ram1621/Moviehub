@@ -103,6 +103,11 @@ app.post("/api/auth/logout", requireDatabase, authenticate, asyncRoute(async (re
   res.json({ ok: true });
 }));
 
+app.post("/api/chat/ping", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  await pool.query("UPDATE mh_users SET is_online=true,last_seen_at=now() WHERE id=$1", [req.user.sub]);
+  res.json({ ok: true });
+}));
+
 app.get("/api/chat/users", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const q = clean(req.query.q).replace(/^@/, "").slice(0, 40);
   if (q.length < 2) return res.json({ users: [] });
@@ -137,7 +142,7 @@ app.get("/api/chat/conversations", requireDatabase, authenticate, asyncRoute(asy
 
 app.post("/api/chat/conversations", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const kind = req.body.kind === "group" ? "group" : "direct";
-  const names = Array.isArray(req.body.usernames) ? [...new Set(req.body.usernames.map(x => clean(x).toLowerCase()).filter(Boolean))].slice(0, 20) : [];
+  const names = Array.isArray(req.body.usernames) ? [...new Set(req.body.usernames.map(x => clean(x).toLowerCase()).filter(x => x && x !== req.user.username))].slice(0, 20) : [];
   const title = clean(req.body.title);
   if (!names.length) return fail(res, 400, "Choose at least one person.");
   if (kind === "group" && (title.length < 2 || title.length > 80)) return fail(res, 400, "Group name must be 2–80 characters.");
