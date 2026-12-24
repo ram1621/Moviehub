@@ -1,46 +1,45 @@
-# MOVIEHUB
+# MOVIEHUB Chat
 
-MOVIEHUB is a worldwide video and movie-sharing platform. Viewers can discover videos; creators can publish YouTube embeds and upload their own rights-cleared videos. The intended consumer experience is free. Infrastructure may require paid plans as usage grows.
+MOVIEHUB is being rebuilt as a free-to-use chat website: people can create accounts, find other members, start private conversations, create group chats and exchange text messages.
 
-## Current backend foundation
+## Current chat foundation
 
-- PostgreSQL schema for users, videos, comments, likes and reports
-- Password hashing with bcrypt and signed JWT sessions
-- Rate-limited authentication endpoints
-- Public video feed and video details
-- YouTube video registration (official YouTube embed playback)
-- Direct-to-object-storage signed upload URLs (S3-compatible storage such as Cloudflare R2)
-- New uploads enter a pending moderation state
-- Admin video approval/rejection/removal endpoints
-- Security headers, input validation and health/status endpoints
+- Responsive chat interface for desktop and mobile
+- Account registration and sign-in using bcrypt password hashes and signed JWT sessions
+- User search by username or display name
+- Private one-to-one conversations
+- Group conversations
+- Text messaging with message history
+- Profile display name and short bio
+- Conversation polling for message updates (not WebSocket push)
+- PostgreSQL schema isolated with `mh_` table names so it does not overwrite the earlier MOVIEHUB tables
 
 ## Local setup
 
 1. Install Node.js 20 or newer and PostgreSQL.
 2. Run `npm install`.
-3. Create a database and execute `schema.sql` against it.
-4. Copy `.env.example` to `.env` and set `DATABASE_URL`, `JWT_SECRET`, `ADMIN_EMAILS`, and the S3-compatible storage settings.
-5. Set `CORS_ORIGIN` to the exact frontend origin.
+3. Apply `chat-schema.sql` to your PostgreSQL database.
+4. Set `DATABASE_URL` and a long random `JWT_SECRET` in your environment.
+5. Set `CORS_ORIGIN` to the exact site origin if using a separate frontend.
 6. Run `npm start`.
 
-Never commit `.env` or put storage credentials in browser JavaScript. Configure environment variables in your hosting provider's secret/environment settings.
+Never commit `.env` or paste database credentials into public files or chat messages. Set secrets privately in your hosting provider's environment settings.
 
 ## API overview
 
 - `GET /health`, `GET /api/status`
-- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
-- `GET /api/videos?q=&category=&limit=`, `GET /api/videos/:id`
-- `POST /api/videos/youtube` (authenticated)
-- `POST /api/uploads/sign` (authenticated; returns a short-lived direct upload URL)
-- `GET /api/videos/:id/comments`, `POST /api/videos/:id/comments` (authenticated)
-- `POST /api/videos/:id/like`, `DELETE /api/videos/:id/like` (authenticated)
-- `POST /api/videos/:id/report`
-- `GET /api/admin/videos/pending`, `PATCH /api/admin/videos/:id` (administrator)
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
+- `GET /api/chat/users?q=`
+- `GET /api/chat/conversations`, `POST /api/chat/conversations`
+- `GET /api/chat/conversations/:id/messages`
+- `POST /api/chat/conversations/:id/messages`
+- `POST /api/chat/conversations/:id/read`
+- `PATCH /api/chat/profile`
 
-All authenticated endpoints require `Authorization: Bearer <token>`.
+Authenticated endpoints require `Authorization: Bearer <token>`.
 
-## Production configuration still required
+## Important status
 
-The backend code does not create third-party accounts or provision infrastructure. Before enabling public uploads, configure a managed PostgreSQL database and private S3-compatible bucket, set environment secrets, configure CORS and a custom domain, run `schema.sql`, and test uploads, playback, abuse controls, backups and moderation. The upload endpoint issues signed PUT URLs; the client must PUT the file to that URL with its original Content-Type. Videos remain pending until an administrator approves them.
+The chat schema has been created and verified on the configured Neon branch. The repository now contains the chat frontend and API code, but the live Render deployment still needs to rebuild and receive its private environment variables. The Render service is not yet confirmed to be connected to Neon or fully tested end to end.
 
-The existing browser interface is still an early frontend and has not yet been wired to all these APIs. Do not advertise the platform as fully production-ready until frontend integration, end-to-end testing, storage lifecycle controls, copyright/report workflows, and operational monitoring are complete.
+This first chat version supports text messages only. It does not yet include image/file sharing, voice/video calls, end-to-end encryption, push notifications, typing indicators, contact syncing or WebSocket real-time delivery. Do not describe it as a WhatsApp replacement or production-hardened messenger until those features and security tests are completed.
