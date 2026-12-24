@@ -135,7 +135,7 @@ app.get("/api/chat/users", requireDatabase, authenticate, asyncRoute(async (req,
   const q = clean(req.query.q).replace(/^@/, "").slice(0, 40);
   if (q.length < 2) return res.json({ users: [] });
   const result = await pool.query(
-    "SELECT id,username,display_name,avatar_url,about,(last_seen_at > now()-interval '60 seconds') AS is_online,last_seen_at FROM mh_users WHERE id<>$1 AND (username ILIKE $2 OR display_name ILIKE $2) ORDER BY (last_seen_at > now()-interval '60 seconds') DESC,display_name LIMIT 20",
+    "SELECT id,username,display_name,avatar_url,about,(last_seen_at > now()-interval '60 seconds') AS is_online,last_seen_at FROM mh_users u WHERE id<>$1 AND (username ILIKE $2 OR display_name ILIKE $2) AND NOT EXISTS(SELECT 1 FROM mh_user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$1)) ORDER BY (last_seen_at > now()-interval '60 seconds') DESC,display_name LIMIT 20",
     [req.user.sub, "%" + q.replace(/[\\%_]/g, "\\$&") + "%"]
   );
   res.json({ users: result.rows.map(publicUser) });
@@ -169,7 +169,7 @@ app.post("/api/chat/conversations", requireDatabase, authenticate, asyncRoute(as
   const title = clean(req.body.title);
   if (!names.length) return fail(res, 400, "Choose at least one person.");
   if (kind === "group" && (title.length < 2 || title.length > 80)) return fail(res, 400, "Group name must be 2–80 characters.");
-  const found = await pool.query("SELECT id,username FROM mh_users WHERE username=ANY($1::text[])", [names]);
+  const found = await pool.query("SELECT u.id,u.username FROM mh_users u WHERE u.username=ANY($1::text[]) AND NOT EXISTS(SELECT 1 FROM mh_user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=u.id) OR (b.blocker_id=u.id AND b.blocked_id=$2))", [names, req.user.sub]);
   if (found.rowCount !== names.length) return fail(res, 404, "One or more usernames could not be found.");
   if (kind === "direct" && names.length !== 1) return fail(res, 400, "A private chat is between two people.");
   const client = await pool.connect();
@@ -335,8 +335,12 @@ app.get("/api/chat/conversations/:id/messages", requireDatabase, authenticate, a
 app.post("/api/chat/conversations/:id/messages", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const body = clean(req.body.body);
   if (!body || body.length > 4000) return fail(res, 400, "Message must be 1–4,000 characters.");
-  const member = await pool.query("SELECT 1 FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
+  const member = await pool.query(`SELECT c.kind FROM mh_conversation_members mine JOIN mh_conversations c ON c.id=mine.conversation_id WHERE mine.conversation_id=$1 AND mine.user_id=$2`, [req.params.id, req.user.sub]);
   if (!member.rowCount) return fail(res, 404, "Conversation not found.");
+  if(member.rows[0].kind==="direct"){
+   const blocked=await pool.query(`SELECT 1 FROM mh_conversation_members other JOIN mh_user_blocks b ON (b.blocker_id=$1 AND b.blocked_id=other.user_id) OR (b.blocker_id=other.user_id AND b.blocked_id=$1) WHERE other.conversation_id=$2 AND other.user_id<>$1 LIMIT 1`,[req.user.sub,req.params.id]);
+   if(blocked.rowCount)return fail(res,403,"Messaging is unavailable because one of you has blocked the other.");
+  }
   const result = await pool.query(
     "INSERT INTO mh_messages(conversation_id,sender_id,body) VALUES($1,$2,$3) RETURNING id,body,created_at,sender_id",
     [req.params.id, req.user.sub, body]
