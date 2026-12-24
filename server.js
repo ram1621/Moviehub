@@ -182,6 +182,82 @@ app.post("/api/chat/conversations", requireDatabase, authenticate, asyncRoute(as
   } finally { client.release(); }
 }));
 
+
+app.get("/api/chat/conversations/:id/members", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  const result = await pool.query(
+    `SELECT u.id,u.username,u.display_name,u.avatar_url,u.about,
+      (u.last_seen_at > now()-interval '60 seconds') AS is_online,u.last_seen_at,
+      cm.role,cm.joined_at
+     FROM mh_conversation_members cm JOIN mh_users u ON u.id=cm.user_id
+     WHERE cm.conversation_id=$1 AND EXISTS (
+       SELECT 1 FROM mh_conversation_members mine WHERE mine.conversation_id=$1 AND mine.user_id=$2
+     ) ORDER BY CASE WHEN cm.role='owner' THEN 0 ELSE 1 END, u.display_name`,
+    [req.params.id, req.user.sub]
+  );
+  if (!result.rowCount) {
+    const check = await pool.query("SELECT 1 FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
+    if (!check.rowCount) return fail(res, 404, "Conversation not found.");
+  }
+  res.json({ members: result.rows.map(u => ({ ...publicUser(u), role: u.role, joinedAt: u.joined_at })) });
+}));
+
+app.post("/api/chat/conversations/:id/members", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  const username = clean(req.body.username).toLowerCase();
+  if (!/^[a-z0-9_]{3,24}$/.test(username)) return fail(res, 400, "Enter a valid username.");
+  const owner = await pool.query(
+    "SELECT c.kind FROM mh_conversations c JOIN mh_conversation_members m ON m.conversation_id=c.id WHERE c.id=$1 AND m.user_id=$2 AND m.role='owner'",
+    [req.params.id, req.user.sub]
+  );
+  if (!owner.rowCount || owner.rows[0].kind !== "group") return fail(res, 403, "Only the group owner can add members.");
+  const user = await pool.query("SELECT id FROM mh_users WHERE username=$1", [username]);
+  if (!user.rowCount) return fail(res, 404, "That username was not found.");
+  try {
+    await pool.query("INSERT INTO mh_conversation_members(conversation_id,user_id) VALUES($1,$2)", [req.params.id, user.rows[0].id]);
+  } catch (e) {
+    if (e.code === "23505") return fail(res, 409, "That person is already in this group.");
+    throw e;
+  }
+  await pool.query("UPDATE mh_conversations SET updated_at=now() WHERE id=$1", [req.params.id]);
+  res.status(201).json({ ok: true });
+}));
+
+app.delete("/api/chat/conversations/:id/members/:userId", requireDatabase, authenticate, asyncRoute(async (req, res) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const conversation = await client.query("SELECT kind FROM mh_conversations WHERE id=$1 FOR UPDATE", [req.params.id]);
+    if (!conversation.rowCount || conversation.rows[0].kind !== "group") {
+      await client.query("ROLLBACK");
+      return fail(res, 404, "Group not found.");
+    }
+    const actor = await client.query("SELECT role FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
+    if (!actor.rowCount) {
+      await client.query("ROLLBACK");
+      return fail(res, 404, "You are not a member of this group.");
+    }
+    const targetId = req.params.userId === "me" ? req.user.sub : req.params.userId;
+    if (targetId !== req.user.sub && actor.rows[0].role !== "owner") {
+      await client.query("ROLLBACK");
+      return fail(res, 403, "Only the group owner can remove other members.");
+    }
+    const target = await client.query("SELECT role FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, targetId]);
+    if (!target.rowCount) {
+      await client.query("ROLLBACK");
+      return fail(res, 404, "Member not found.");
+    }
+    if (target.rows[0].role === "owner") {
+      await client.query("ROLLBACK");
+      return fail(res, 400, "The group owner cannot leave or be removed yet.");
+    }
+    await client.query("DELETE FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, targetId]);
+    await client.query("COMMIT");
+    res.json({ ok: true });
+  } catch (e) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw e;
+  } finally { client.release(); }
+}));
+
 app.get("/api/chat/conversations/:id/messages", requireDatabase, authenticate, asyncRoute(async (req, res) => {
   const member = await pool.query("SELECT 1 FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, req.user.sub]);
   if (!member.rowCount) return fail(res, 404, "Conversation not found.");
