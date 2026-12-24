@@ -262,8 +262,19 @@ app.delete("/api/chat/conversations/:id/members/:userId", requireDatabase, authe
       return fail(res, 404, "Member not found.");
     }
     if (target.rows[0].role === "owner") {
-      await client.query("ROLLBACK");
-      return fail(res, 400, "The group owner cannot leave or be removed yet.");
+      if (targetId !== req.user.sub) {
+        await client.query("ROLLBACK");
+        return fail(res, 400, "The group owner cannot be removed.");
+      }
+      const successor = await client.query(
+        "SELECT user_id FROM mh_conversation_members WHERE conversation_id=$1 AND user_id<>$2 ORDER BY joined_at ASC LIMIT 1",
+        [req.params.id, req.user.sub]
+      );
+      if (!successor.rowCount) {
+        await client.query("ROLLBACK");
+        return fail(res, 400, "Add another member before leaving this group.");
+      }
+      await client.query("UPDATE mh_conversation_members SET role='owner' WHERE conversation_id=$1 AND user_id=$2", [req.params.id, successor.rows[0].user_id]);
     }
     await client.query("DELETE FROM mh_conversation_members WHERE conversation_id=$1 AND user_id=$2", [req.params.id, targetId]);
     await client.query("COMMIT");
