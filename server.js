@@ -45,6 +45,22 @@ const publicUser = u => ({
   isOnline: Boolean(u.is_online), lastSeenAt: u.last_seen_at || null
 });
 
+const featureSchemaReady = pool ? pool.query(`
+  CREATE TABLE IF NOT EXISTS mh_user_blocks (
+    blocker_id uuid NOT NULL REFERENCES mh_users(id) ON DELETE CASCADE,
+    blocked_id uuid NOT NULL REFERENCES mh_users(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY(blocker_id, blocked_id), CHECK(blocker_id <> blocked_id)
+  );
+  CREATE TABLE IF NOT EXISTS mh_reports (
+    id bigserial PRIMARY KEY,
+    reporter_id uuid NOT NULL REFERENCES mh_users(id) ON DELETE CASCADE,
+    reported_user_id uuid NOT NULL REFERENCES mh_users(id) ON DELETE CASCADE,
+    reason varchar(40) NOT NULL, details varchar(1000) NOT NULL DEFAULT '',
+    status varchar(20) NOT NULL DEFAULT 'open', created_at timestamptz NOT NULL DEFAULT now()
+  );
+`).catch(e => { console.error("MOVIEHUB feature schema:", e.message); throw e; }) : Promise.resolve();
+
 app.get("/health", (req, res) => res.json({ ok: true, app: "MOVIEHUB Chat", status: "running" }));
 app.get("/api/status", (req, res) => res.json({
   name: "MOVIEHUB Chat", services: { database: Boolean(pool), authentication: Boolean(JWT_SECRET), messaging: Boolean(pool && JWT_SECRET) }
@@ -321,6 +337,40 @@ app.patch("/api/chat/profile", requireDatabase, authenticate, asyncRoute(async (
   res.json({ user: { ...publicUser(result.rows[0]), email: result.rows[0].email } });
 }));
 
+
+app.get("/api/chat/notifications", requireDatabase, authenticate, asyncRoute(async (req,res) => {
+ await featureSchemaReady;
+ const result=await pool.query(`SELECT m.id,m.body,m.created_at,m.conversation_id,u.username,u.display_name
+ FROM mh_messages m JOIN mh_conversation_members mine ON mine.conversation_id=m.conversation_id AND mine.user_id=$1
+ JOIN mh_users u ON u.id=m.sender_id WHERE m.sender_id<>$1 AND m.deleted_at IS NULL
+ AND m.created_at>COALESCE(mine.last_read_at,'-infinity'::timestamptz)
+ AND NOT EXISTS(SELECT 1 FROM mh_user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.sender_id)
+ ORDER BY m.created_at DESC LIMIT 30`,[req.user.sub]);
+ res.json({notifications:result.rows});
+}));
+app.post("/api/chat/users/:userId/block", requireDatabase, authenticate, asyncRoute(async (req,res) => {
+ await featureSchemaReady;
+ if(req.params.userId===req.user.sub)return fail(res,400,"You cannot block yourself.");
+ const user=await pool.query("SELECT id FROM mh_users WHERE id=$1",[req.params.userId]);
+ if(!user.rowCount)return fail(res,404,"User not found.");
+ await pool.query("INSERT INTO mh_user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[req.user.sub,req.params.userId]);
+ res.json({ok:true});
+}));
+app.delete("/api/chat/users/:userId/block", requireDatabase, authenticate, asyncRoute(async (req,res) => {
+ await featureSchemaReady;
+ await pool.query("DELETE FROM mh_user_blocks WHERE blocker_id=$1 AND blocked_id=$2",[req.user.sub,req.params.userId]);
+ res.json({ok:true});
+}));
+app.post("/api/chat/users/:userId/report", requireDatabase, authenticate, asyncRoute(async (req,res) => {
+ await featureSchemaReady;
+ const reason=clean(req.body.reason).slice(0,40), details=clean(req.body.details).slice(0,1000);
+ if(req.params.userId===req.user.sub)return fail(res,400,"You cannot report yourself.");
+ if(!["spam","harassment","impersonation","inappropriate","other"].includes(reason))return fail(res,400,"Choose a valid report reason.");
+ const user=await pool.query("SELECT id FROM mh_users WHERE id=$1",[req.params.userId]);
+ if(!user.rowCount)return fail(res,404,"User not found.");
+ await pool.query("INSERT INTO mh_reports(reporter_id,reported_user_id,reason,details) VALUES($1,$2,$3,$4)",[req.user.sub,req.params.userId,reason,details]);
+ res.status(201).json({ok:true});
+}));
 app.use(express.static(path.join(__dirname), { index: "index.html", dotfiles: "ignore" }));
 app.use((req, res) => res.status(404).json({ error: "Route not found." }));
 app.use((err, req, res, next) => {
