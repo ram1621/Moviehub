@@ -27,6 +27,12 @@ button,input,textarea{font:inherit}button{cursor:pointer;touch-action:manipulati
 .msg{max-width:min(72%,560px);padding:10px 13px 7px;border-radius:12px;background:#20323c;box-shadow:0 1px 2px #0003;align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.45}
 .msg.mine{align-self:flex-end;background:#075d48;border-top-right-radius:4px}.msg:not(.mine){border-top-left-radius:4px}
 .msg small{display:block;text-align:right;color:#c0d0d0a8;font-size:10px;margin-top:5px}
+.reaction-row{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.reaction-btn{border:1px solid #ffffff24;background:#ffffff0c;color:var(--text);border-radius:14px;padding:3px 8px;font-size:12px;cursor:pointer}
+.reaction-btn.mine-reaction{border-color:var(--green);background:#0b8b6333}
+.reaction-picker{display:flex;gap:4px;margin-top:6px}
+.reaction-picker button{border:0;background:transparent;padding:3px 5px;font-size:15px;cursor:pointer;border-radius:7px}
+.reaction-picker button:hover{background:#ffffff18}
 .composer{padding:15px 22px 19px;background:#17232d;border-top:1px solid var(--line);display:flex;align-items:flex-end;gap:10px}
 .composer textarea{flex:1;resize:none;max-height:130px;min-height:46px;border:1px solid var(--line);background:#0e1920;border-radius:12px;padding:12px 14px;color:var(--text);outline:none}
 .send{height:46px;width:50px;border:0;border-radius:12px;background:var(--green);color:#06251a;font-size:21px;font-weight:900}.send:hover{background:#37d99d}
@@ -104,6 +110,23 @@ async function openConversation(c){currentId=c.id;currentConversation=c;$('app')
 async function loadMessages(quiet=false){if(!currentId)return;try{const d=await api('/chat/conversations/'+currentId+'/messages');const el=$('messages');const atBottom=el.scrollHeight-el.scrollTop-el.clientHeight<100;el.innerHTML='';if(!d.messages.length){el.innerHTML='<div class="empty">Say hello and start the conversation 👋</div>';return;}d.messages.forEach(m=>{
  const b=document.createElement('div');b.className='msg'+(m.sender_id===me.id?' mine':'');b.textContent=m.body;
  const small=document.createElement('small');small.textContent=(m.sender_id===me.id?'You':m.display_name||m.username)+' · '+new Date(m.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+(m.edited_at?' · edited':'')+(m.sender_id===me.id&&m.read_by_count>0?' · Seen':'');b.append(small);
+ if(m.body!=='This message was deleted.'){
+  const reactions=document.createElement('div');reactions.className='reaction-row';
+  (m.reactions||[]).forEach(r=>{
+   const rb=document.createElement('button');rb.className='reaction-btn'+(r.reactedByMe?' mine-reaction':'');
+   rb.textContent=r.emoji+' '+r.count;rb.title=r.reactedByMe?'Remove your reaction':'React with '+r.emoji;
+   rb.onclick=async()=>{try{await api('/chat/messages/'+m.id+'/reactions',{method:'POST',body:JSON.stringify({emoji:r.emoji})});await loadMessages(true);}catch(e){alert(e.message);}};
+   reactions.append(rb);
+  });
+  b.append(reactions);
+  const picker=document.createElement('div');picker.className='reaction-picker';
+  ['👍','❤️','😂','😮','😢','🔥'].forEach(emoji=>{
+   const rb=document.createElement('button');rb.type='button';rb.textContent=emoji;rb.title='React '+emoji;
+   rb.onclick=async()=>{try{await api('/chat/messages/'+m.id+'/reactions',{method:'POST',body:JSON.stringify({emoji})});await loadMessages(true);}catch(e){alert(e.message);}};
+   picker.append(rb);
+  });
+  b.append(picker);
+ }
  if(m.sender_id===me.id&&m.body!=='This message was deleted.'){
   const edit=document.createElement('button');edit.textContent='Edit';edit.className='iconbtn';edit.onclick=async()=>{const value=prompt('Edit message',m.body);if(value===null)return;try{await api('/chat/messages/'+m.id,{method:'PATCH',body:JSON.stringify({body:value})});await loadMessages(true);}catch(e){alert(e.message);}};b.append(edit);
   const del=document.createElement('button');del.textContent='Delete';del.className='iconbtn';del.onclick=async()=>{if(!confirm('Delete this message?'))return;try{await api('/chat/messages/'+m.id,{method:'DELETE'});await loadMessages(true);}catch(e){alert(e.message);}};b.append(del);
