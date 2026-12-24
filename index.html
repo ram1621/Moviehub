@@ -183,10 +183,16 @@ $('groupMembers').onclick=async()=>{
  try{
   const d=await api('/chat/conversations/'+currentId+'/members');
   const names=d.members.map(m=>'@'+m.username+(m.role==='owner'?' (owner)':'')).join('\\n')||'No members';
-  const action=prompt('Group members:\\n'+names+'\\n\\nType +username to add, -username to remove, or leave blank to close.');
+  const action=prompt('Group members:\\n'+names+'\\n\\nType +username to add, -username to remove, LEAVE to leave this group, or leave blank to close.');
   if(!action||!action.trim())return;
   const value=action.trim();
-  if(value.startsWith('+')){
+  if(value.toUpperCase()==='LEAVE'){
+   if(!confirm('Leave this group? If you own it, ownership will transfer to the oldest remaining member.'))return;
+   await api('/chat/conversations/'+currentId+'/members/me',{method:'DELETE'});
+   currentId=null;currentConversation=null;$('chatPanel').hidden=true;$('welcome').hidden=false;$('app').classList.remove('chat-open');
+   if(poller)clearInterval(poller);if(typingPoller)clearInterval(typingPoller);
+   alert('You left the group.');await loadConversations();return;
+  }else if(value.startsWith('+')){
    await api('/chat/conversations/'+currentId+'/members',{method:'POST',body:JSON.stringify({username:value.slice(1).trim()})});
    alert('Member added.');
   }else if(value.startsWith('-')){
