@@ -17,7 +17,7 @@ const pool = process.env.DATABASE_URL ? new Pool({
 }) : null;
 
 app.disable("x-powered-by");
-app.use(helmet({ crossOriginResourcePolicy: { policy: "same-origin" } }));
+app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:"], connectSrc: ["'self'"], fontSrc: ["'self'", "data:"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } }, crossOriginResourcePolicy: { policy: "same-origin" } }));
 app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map(x => x.trim()) : true }));
 app.use(express.json({ limit: "256kb" }));
 app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: "draft-7", legacyHeaders: false }));
@@ -126,7 +126,7 @@ app.get("/api/chat/conversations", requireDatabase, authenticate, asyncRoute(asy
       (SELECT m.created_at FROM mh_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_at,
       (SELECT count(*)::int FROM mh_messages m
         WHERE m.conversation_id=c.id AND m.sender_id<>$1 AND m.deleted_at IS NULL
-        AND NOT EXISTS(SELECT 1 FROM mh_message_reads mr WHERE mr.message_id=m.id AND mr.user_id=$1)) AS unread_count
+        AND m.created_at > COALESCE(mine.last_read_at,'-infinity'::timestamptz)) AS unread_count
      FROM mh_conversations c JOIN mh_conversation_members mine ON mine.conversation_id=c.id AND mine.user_id=$1
      ORDER BY COALESCE((SELECT max(m.created_at) FROM mh_messages m WHERE m.conversation_id=c.id),c.updated_at) DESC
      LIMIT 100`,
