@@ -163,12 +163,14 @@ $('userSearch').oninput=()=>{const q=$('userSearch').value.trim();if(q.length<2)
 
 $('safetyTools').onclick=async()=>{
  if(!currentConversation||currentConversation.kind!=='direct'||!currentConversation.other_user)return;
- const target=currentConversation.other_user, action=prompt('Safety options for @'+target.username+': type BLOCK or REPORT');
+ const target=currentConversation.other_user, action=prompt('Safety options for @'+target.username+': type BLOCK, UNBLOCK or REPORT');
  if(!action)return;
  try{
   if(action.trim().toUpperCase()==='BLOCK'){
    if(!confirm('Block @'+target.username+'?'))return;
    await api('/chat/users/'+target.id+'/block',{method:'POST',body:'{}'});alert('User blocked.');
+  }else if(action.trim().toUpperCase()==='UNBLOCK'){
+   await api('/chat/users/'+target.id+'/block',{method:'DELETE'});alert('User unblocked.');
   }else if(action.trim().toUpperCase()==='REPORT'){
    const reason=prompt('Reason: spam, harassment, impersonation, inappropriate, or other');if(!reason)return;
    const details=prompt('Optional details')||'';
